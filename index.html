@@ -1,0 +1,515 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Timed Interview</title>
+  <style>
+    :root {
+      --bg: #f4f4f4;
+      --panel: #ffffff;
+      --text: #111111;
+      --muted: #555555;
+      --border: #d8d8d8;
+      --accent: #1e3a8a;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      font-family: Arial, Helvetica, sans-serif;
+      color: var(--text);
+      background: var(--bg);
+    }
+
+    .container {
+      max-width: 980px;
+      margin: 2rem auto;
+      padding: 1.5rem;
+      background: var(--panel);
+      border: 1px solid var(--border);
+    }
+
+    h1, h2, h3 {
+      margin-top: 0;
+      font-weight: 600;
+    }
+
+    p, li {
+      line-height: 1.4;
+    }
+
+    .muted {
+      color: var(--muted);
+    }
+
+    .progress-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 1rem;
+      gap: 1rem;
+    }
+
+    .timer {
+      font-size: 1.3rem;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      min-width: 95px;
+      text-align: right;
+    }
+
+    .timer.warn {
+      color: #8a1e1e;
+    }
+
+    .question-prompt {
+      font-size: 1.2rem;
+      margin: 1rem 0;
+    }
+
+    textarea {
+      width: 100%;
+      min-height: 220px;
+      resize: vertical;
+      padding: 0.9rem;
+      border: 1px solid var(--border);
+      font-size: 1rem;
+      line-height: 1.4;
+    }
+
+    .actions {
+      margin-top: 1rem;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 1rem;
+    }
+
+    button {
+      border: 1px solid #1f2937;
+      background: #111827;
+      color: #fff;
+      padding: 0.6rem 1rem;
+      font-size: 0.95rem;
+      cursor: pointer;
+    }
+
+    button.secondary {
+      background: #fff;
+      color: #111827;
+    }
+
+    button:disabled {
+      opacity: 0.6;
+      cursor: not-allowed;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin-top: 1rem;
+      font-size: 0.95rem;
+    }
+
+    th, td {
+      border: 1px solid var(--border);
+      padding: 0.55rem;
+      vertical-align: top;
+      text-align: left;
+    }
+
+    .summary {
+      display: flex;
+      gap: 1rem;
+      margin: 1rem 0;
+      flex-wrap: wrap;
+    }
+
+    .summary-card {
+      border: 1px solid var(--border);
+      padding: 0.7rem 1rem;
+      min-width: 170px;
+      background: #fff;
+    }
+
+    .hidden {
+      display: none;
+    }
+
+    @media print {
+      body {
+        background: #fff;
+        color: #000;
+      }
+
+      .container {
+        margin: 0;
+        border: none;
+        max-width: none;
+        padding: 0;
+      }
+
+      .no-print {
+        display: none !important;
+      }
+
+      button {
+        display: none;
+      }
+
+      table, th, td {
+        border-color: #000;
+      }
+    }
+  </style>
+</head>
+<body>
+  <main class="container" id="app"></main>
+
+  <script>
+    const WARMUP_TIME_LIMIT = null;
+    const TIMED_TIME_LIMIT_SECONDS = 45;
+
+    const QUESTION_PROMPTS = [
+      "What kind of work do you lose track of time doing?",
+      "What kind of work drains you even if you’re good at it?",
+      "In a group project, what role do you fall into without trying?",
+      "What’s a small routine you do that other people think is unnecessary?",
+      "What do you want your reputation to be with the people you work with?",
+      "Would you rather be trusted or respected? Why?",
+      "What behavior makes you lose respect for someone quickly?",
+      "What’s something that bothers you more than it should?",
+      "When you’re stressed, what changes about you?",
+      "What do you optimize for most: speed, accuracy, harmony, or control?",
+      "Tell me about a mistake you made that cost something—time, money, or trust. What happened next?",
+      "How quickly should bad news travel to your boss?",
+      "Have you ever disagreed with a supervisor’s decision? What did you do?",
+      "What’s your first internal reaction when you realize you’re wrong?",
+      "What’s a personal line you won’t cross even if it benefits you?",
+      "When a process is unclear and people are waiting on you, what’s your first move?",
+      "When conflict shows up between two coworkers, what do you typically do?",
+      "What kind of people are hardest for you to work with?",
+      "Tell me about a time you had to decide with incomplete information. What did you anchor on?",
+      "If you ran this business for a week and could change one thing, what would it be?"
+    ];
+
+    const questions = QUESTION_PROMPTS.map((prompt, index) => {
+      const isTimed = index >= 5;
+      return {
+        id: index + 1,
+        section: isTimed ? "timed" : "warmup",
+        prompt,
+        response: "",
+        status: "SKIPPED",
+        started_at: null,
+        ended_at: null,
+        time_limit_seconds: isTimed ? TIMED_TIME_LIMIT_SECONDS : WARMUP_TIME_LIMIT,
+        time_spent_seconds: 0,
+        time_remaining_seconds: isTimed ? TIMED_TIME_LIMIT_SECONDS : 0
+      };
+    });
+
+    const state = {
+      screen: "instructions",
+      currentIndex: 0,
+      timerId: null,
+      timerDeadlineMs: null,
+      timerRemainingSec: TIMED_TIME_LIMIT_SECONDS,
+      adminBackEnabled: false
+    };
+
+    const app = document.getElementById("app");
+
+    document.addEventListener("keydown", (event) => {
+      if (event.ctrlKey && event.shiftKey && event.key.toLowerCase() === "a") {
+        state.adminBackEnabled = !state.adminBackEnabled;
+        if (state.screen === "question") {
+          renderQuestionScreen();
+        }
+      }
+    });
+
+    function formatTimestamp(ms) {
+      if (!ms) return "-";
+      return new Date(ms).toLocaleString();
+    }
+
+    function formatMmSs(seconds) {
+      const clamped = Math.max(0, Math.floor(seconds));
+      const mm = String(Math.floor(clamped / 60)).padStart(2, "0");
+      const ss = String(clamped % 60).padStart(2, "0");
+      return `${mm}:${ss}`;
+    }
+
+    function escapeHtml(text) {
+      return text
+        .replaceAll("&", "&amp;")
+        .replaceAll("<", "&lt;")
+        .replaceAll(">", "&gt;")
+        .replaceAll('"', "&quot;")
+        .replaceAll("'", "&#039;");
+    }
+
+    function stopTimer() {
+      if (state.timerId) {
+        clearInterval(state.timerId);
+        state.timerId = null;
+      }
+      state.timerDeadlineMs = null;
+    }
+
+    function startTest() {
+      state.screen = "question";
+      state.currentIndex = 0;
+      renderQuestionScreen();
+    }
+
+    function getCurrentQuestion() {
+      return questions[state.currentIndex];
+    }
+
+    function markQuestionStart(question) {
+      if (!question.started_at) {
+        question.started_at = Date.now();
+      }
+    }
+
+    function initTimerForCurrentQuestion() {
+      stopTimer();
+      const q = getCurrentQuestion();
+      if (q.section !== "timed") return;
+
+      state.timerRemainingSec = q.time_remaining_seconds ?? TIMED_TIME_LIMIT_SECONDS;
+      state.timerDeadlineMs = Date.now() + state.timerRemainingSec * 1000;
+
+      const tick = () => {
+        const remaining = Math.max(0, Math.ceil((state.timerDeadlineMs - Date.now()) / 1000));
+        state.timerRemainingSec = remaining;
+        q.time_remaining_seconds = remaining;
+        updateTimerDom(remaining);
+
+        if (remaining <= 0) {
+          autoAdvanceOnTimeout();
+        }
+      };
+
+      tick();
+      state.timerId = setInterval(tick, 200);
+    }
+
+    function updateTimerDom(seconds) {
+      const timerEl = document.getElementById("timer");
+      if (!timerEl) return;
+      timerEl.textContent = formatMmSs(seconds);
+      timerEl.classList.toggle("warn", seconds <= 10);
+    }
+
+    function submitCurrentQuestion(reason) {
+      const q = getCurrentQuestion();
+      const textarea = document.getElementById("responseBox");
+      if (textarea) {
+        q.response = textarea.value;
+      }
+
+      const ended = Date.now();
+      q.ended_at = ended;
+      markQuestionStart(q);
+      q.time_spent_seconds = Math.max(0, Math.round((q.ended_at - q.started_at) / 1000));
+
+      if (q.section === "timed") {
+        const remaining = reason === "timeout" ? 0 : Math.max(0, state.timerRemainingSec);
+        q.time_remaining_seconds = remaining;
+        q.status = reason === "timeout" ? "TIMED_OUT" : "SUBMITTED_IN_TIME";
+      } else {
+        q.time_remaining_seconds = 0;
+        q.status = q.response.trim() ? "SUBMITTED_IN_TIME" : "SKIPPED";
+      }
+
+      stopTimer();
+
+      if (state.currentIndex < questions.length - 1) {
+        state.currentIndex += 1;
+        renderQuestionScreen();
+      } else {
+        state.screen = "results";
+        renderResultsScreen();
+      }
+    }
+
+    function autoAdvanceOnTimeout() {
+      submitCurrentQuestion("timeout");
+    }
+
+    function renderInstructionScreen() {
+      stopTimer();
+      app.innerHTML = `
+        <section>
+          <h1>Interview Assessment</h1>
+          <p style="white-space: pre-line; font-size: 1.04rem;">
+Please answer these 20 questions.
+Questions 1–5 are warmups.
+Questions 6–20 are timed.
+You will see the timer.
+If time runs out, it will move on automatically.
+There are no right answers — instinctive answers are the goal.
+          </p>
+          <p class="muted">The interview runs in one direction by default. Hidden admin shortcut: Ctrl + Shift + A toggles back navigation.</p>
+          <div class="actions">
+            <span></span>
+            <button id="startBtn">Start Interview</button>
+          </div>
+        </section>
+      `;
+
+      document.getElementById("startBtn").addEventListener("click", startTest);
+    }
+
+    function renderQuestionScreen() {
+      const q = getCurrentQuestion();
+      markQuestionStart(q);
+
+      const timerMarkup = q.section === "timed"
+        ? `<div class="timer" id="timer">${formatMmSs(q.time_remaining_seconds)}</div>`
+        : `<div class="muted">Warmup (not timed)</div>`;
+
+      app.innerHTML = `
+        <section>
+          <div class="progress-row">
+            <div>
+              <h2 style="margin-bottom: 0.3rem;">Question ${q.id} of 20</h2>
+              <div class="muted">Section: ${q.section === "timed" ? "Timed" : "Warmup"}</div>
+            </div>
+            ${timerMarkup}
+          </div>
+
+          <div class="question-prompt">${q.prompt}</div>
+          <textarea id="responseBox" placeholder="Type your response here...">${escapeHtml(q.response)}</textarea>
+
+          <div class="actions no-print">
+            <div>
+              ${state.adminBackEnabled && state.currentIndex > 0 ? '<button class="secondary" id="backBtn">Back</button>' : ''}
+            </div>
+            <button id="nextBtn">${state.currentIndex === questions.length - 1 ? "Finish" : "Next"}</button>
+          </div>
+        </section>
+      `;
+
+      const responseBox = document.getElementById("responseBox");
+      responseBox.focus();
+      responseBox.addEventListener("input", () => {
+        q.response = responseBox.value;
+      });
+
+      const backBtn = document.getElementById("backBtn");
+      if (backBtn) {
+        backBtn.addEventListener("click", () => {
+          q.response = responseBox.value;
+          stopTimer();
+          state.currentIndex -= 1;
+          renderQuestionScreen();
+        });
+      }
+
+      document.getElementById("nextBtn").addEventListener("click", () => {
+        submitCurrentQuestion("manual");
+      });
+
+      initTimerForCurrentQuestion();
+    }
+
+    function toCsv(rows) {
+      const headers = [
+        "id", "section", "prompt", "response", "status", "started_at", "ended_at",
+        "time_limit_seconds", "time_spent_seconds", "time_remaining_seconds"
+      ];
+
+      const escaped = (value) => {
+        const str = String(value ?? "");
+        return `"${str.replaceAll('"', '""')}"`;
+      };
+
+      const lines = [headers.join(",")];
+      for (const row of rows) {
+        lines.push(headers.map((h) => escaped(row[h])).join(","));
+      }
+      return lines.join("\n");
+    }
+
+    function downloadFile(fileName, contentType, content) {
+      const blob = new Blob([content], { type: contentType });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = fileName;
+      link.click();
+      URL.revokeObjectURL(url);
+    }
+
+    function renderResultsScreen() {
+      stopTimer();
+      const timedQuestions = questions.filter((q) => q.section === "timed");
+      const totalTimedOut = timedQuestions.filter((q) => q.status === "TIMED_OUT").length;
+      const totalInTime = timedQuestions.filter((q) => q.status === "SUBMITTED_IN_TIME").length;
+
+      const rowHtml = questions.map((q) => {
+        return `
+          <tr>
+            <td>${q.id}</td>
+            <td>${q.response ? escapeHtml(q.response).replaceAll("\n", "<br>") : "<em class='muted'>No response</em>"}</td>
+            <td>${q.status}</td>
+            <td>${q.time_spent_seconds}</td>
+            <td>${q.time_remaining_seconds}</td>
+          </tr>
+        `;
+      }).join("");
+
+      app.innerHTML = `
+        <section>
+          <h2>Interview Complete</h2>
+          <p class="muted">Review and export the full results below.</p>
+
+          <div class="summary">
+            <div class="summary-card"><strong>Total Timed Out:</strong><br>${totalTimedOut}</div>
+            <div class="summary-card"><strong>Total In Time:</strong><br>${totalInTime}</div>
+          </div>
+
+          <div class="no-print" style="display:flex; gap:0.6rem; margin-bottom:0.8rem;">
+            <button id="jsonBtn">Export JSON</button>
+            <button id="csvBtn" class="secondary">Export CSV</button>
+            <button id="printBtn" class="secondary">Print</button>
+          </div>
+
+          <table>
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>Response</th>
+                <th>Status</th>
+                <th>Time Spent (s)</th>
+                <th>Time Remaining (s)</th>
+              </tr>
+            </thead>
+            <tbody>${rowHtml}</tbody>
+          </table>
+        </section>
+      `;
+
+      document.getElementById("jsonBtn").addEventListener("click", () => {
+        downloadFile("interview-results.json", "application/json", JSON.stringify(questions, null, 2));
+      });
+
+      document.getElementById("csvBtn").addEventListener("click", () => {
+        downloadFile("interview-results.csv", "text/csv;charset=utf-8", toCsv(questions));
+      });
+
+      document.getElementById("printBtn").addEventListener("click", () => {
+        window.print();
+      });
+    }
+
+    renderInstructionScreen();
+  </script>
+</body>
+</html>
